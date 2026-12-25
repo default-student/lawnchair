@@ -11,7 +11,14 @@ on:
   schedule:
     # Every second day, staggered with the other default-student forks, never on the full hour.
     - cron: '53 3 2-30/2 * *'
+  # GitHub stopped firing this repository's schedule on 2026-11-20 (no config cause found);
+  # the file was renamed to re-register it. Run by hand with sync=true to merge like a schedule.
   workflow_dispatch:
+    inputs:
+      sync:
+        description: 'Merge a new upstream release like a scheduled run (build only if one was merged)'
+        type: boolean
+        default: false
 
 concurrency:
   group: lawnchair-fork-release
@@ -51,6 +58,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
+          SYNC_UPSTREAM: ${{ github.event_name == 'schedule' || inputs.sync == true }}
           UPSTREAM_REPOSITORY: LawnchairLauncher/lawnchair
         shell: bash
         run: |
@@ -73,7 +81,7 @@ jobs:
           upstream_body=''
           upstream_prerelease=false
 
-          if [[ "$EVENT_NAME" == 'schedule' ]]; then
+          if [[ "$SYNC_UPSTREAM" == 'true' ]]; then
             api_result="$(curl --silent --show-error -w '\n%{http_code}' -H "Authorization: Bearer ${GH_TOKEN}" -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/${UPSTREAM_REPOSITORY}/releases?per_page=100")"
             api_status="${api_result##*$'\n'}"
             upstream_releases="${api_result%$'\n'*}"
@@ -151,7 +159,7 @@ jobs:
                 git merge --abort || git reset --hard "$pre_merge_sha"
                 git push origin "${pre_merge_sha}:refs/heads/${conflict_branch}"
                 printf 'Conflicting paths:\n'; printf '  %s\n' "${conflicts[@]}"
-                echo "::error::Upstream ${upstream_tag} conflicts with the fork outside .github/workflows. Marker branch ${conflict_branch} was created; later scheduled runs skip this version. To resolve by hand: git fetch upstream --tags; git merge --no-commit --no-ff ${upstream_tag}; git checkout HEAD -- .github/workflows (and git rm any workflow files upstream added); fix the remaining conflicts; git commit; update .github/upstream-release-tag to ${upstream_tag}; push master; then delete branch ${conflict_branch}."
+                echo "::error::Upstream ${upstream_tag} conflicts with the fork outside .github/workflows. Marker branch ${conflict_branch} was created; later scheduled runs skip this version. To resolve by hand: git fetch upstream --tags; git merge --no-commit --no-ff ${upstream_tag}; git checkout HEAD -- .github/workflows (and git rm any workflow files upstream added); fix the remaining conflicts; git commit; update .github/upstream-release-tag to ${upstream_tag}; push master; then delete branch ${conflict_branch}. If platform_frameworks_libs_systemui or .gitmodules conflict: keep our submodule URL, rebase the fork's submodule commits (default-student/platform_frameworks_libs_systemui) onto the commit upstream ${upstream_tag} pins, push that branch there and stage its commit."
                 exit 1
               fi
               if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
