@@ -672,7 +672,13 @@ class LawnchairBackup(
                                 val source =
                                     if (it.value == launcherDb) sanitisedDb ?: it.value else it.value
                                 out.putNextEntry(ZipEntry(it.key))
-                                source.inputStream().use { input -> input.copyTo(out) }
+                                // Fork: the settings files name private apps as well.
+                                val input = if (it.value == launcherDb) {
+                                    source.inputStream()
+                                } else {
+                                    PrivateSpaceBackupScrubber.open(context, source)
+                                }
+                                input.use { stream -> stream.copyTo(out) }
                             }
                         } finally {
                             sanitisedDb?.let { deleteDbFiles(it) }
