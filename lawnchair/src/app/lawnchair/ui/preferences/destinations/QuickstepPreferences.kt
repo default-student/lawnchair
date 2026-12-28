@@ -1,8 +1,8 @@
 package app.lawnchair.ui.preferences.destinations
 
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -23,6 +23,8 @@ import app.lawnchair.ui.preferences.components.controls.WarningPreference
 import app.lawnchair.ui.preferences.components.layout.ExpandAndShrink
 import app.lawnchair.ui.preferences.components.layout.PreferenceGroup
 import app.lawnchair.ui.preferences.components.layout.PreferenceLayout
+import app.lawnchair.ui.theme.LawnchairTheme
+import app.lawnchair.ui.util.preview.PreferenceGroupPreviewContainer
 import app.lawnchair.ui.util.preview.PreviewLawnchair
 import app.lawnchair.util.isOnePlusStock
 import com.android.launcher3.R
@@ -73,18 +75,18 @@ fun QuickstepPreferences(
         modifier = modifier,
     ) {
         if (!LawnchairApp.isRecentsEnabled) QuickSwitchIgnoredWarning()
+        val recentsTranslucentBackground by prefs.recentsTranslucentBackground.observeAsState()
         PreferenceGroup(heading = stringResource(id = R.string.general_label)) {
             SwitchPreference(
                 adapter = prefs.recentsTranslucentBackground.getAdapter(),
-                label = stringResource(id = R.string.translucent_background),
+                label = stringResource(id = R.string.custom_translucent_background_alpha_label),
             )
-            val recentsTranslucentBackground by prefs.recentsTranslucentBackground.observeAsState()
             ExpandAndShrink(visible = recentsTranslucentBackground) {
                 SliderPreference(
                     adapter = prefs.recentsTranslucentBackgroundAlpha.getAdapter(),
                     label = stringResource(id = R.string.translucent_background_alpha),
                     step = 0.05f,
-                    valueRange = 0f..0.95f,
+                    valueRange = 0f..1f,
                     showAsPercentage = true,
                 )
             }
@@ -133,13 +135,14 @@ fun QuickstepPreferences(
 private fun QuickSwitchIgnoredWarning(
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.padding(horizontal = 16.dp),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.errorContainer,
-    ) {
+    LawnchairTheme {
         WarningPreference(
             text = stringResource(id = R.string.quickswitch_ignored_warning),
+            modifier = modifier.padding(horizontal = 16.dp),
+            standalone = true,
+            colors = ListItemDefaults.segmentedColors(
+                containerColor = MaterialTheme.colorScheme.errorContainer,
+            ),
         )
     }
 }

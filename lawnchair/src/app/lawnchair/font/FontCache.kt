@@ -1,20 +1,3 @@
-/*
- *     This file is part of Lawnchair Launcher.
- *
- *     Lawnchair Launcher is free software: you can redistribute it and/or modify
- *     it under the terms of the GNU General Public License as published by
- *     the Free Software Foundation, either version 3 of the License, or
- *     (at your option) any later version.
- *
- *     Lawnchair Launcher is distributed in the hope that it will be useful,
- *     but WITHOUT ANY WARRANTY; without even the implied warranty of
- *     MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *     GNU General Public License for more details.
- *
- *     You should have received a copy of the GNU General Public License
- *     along with Lawnchair Launcher.  If not, see <https://www.gnu.org/licenses/>.
- */
-
 package app.lawnchair.font
 
 import android.content.Context
@@ -22,6 +5,7 @@ import android.content.res.AssetManager
 import android.graphics.Typeface
 import android.net.Uri
 import androidx.annotation.Keep
+import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.Font as ComposeFont
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -35,9 +19,13 @@ import app.lawnchair.util.getDisplayName
 import app.lawnchair.util.subscribeFiles
 import app.lawnchair.util.uiHelperHandler
 import com.android.launcher3.R
-import com.android.launcher3.util.MainThreadInitializedObject
+import com.android.launcher3.dagger.ApplicationContext
+import com.android.launcher3.dagger.LauncherAppComponent
+import com.android.launcher3.dagger.LauncherAppSingleton
+import com.android.launcher3.util.DaggerSingletonObject
 import com.android.launcher3.util.SafeCloseable
 import java.io.File
+import javax.inject.Inject
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CoroutineName
@@ -50,7 +38,10 @@ import kotlinx.coroutines.plus
 import org.json.JSONArray
 import org.json.JSONObject
 
-class FontCache private constructor(private val context: Context) : SafeCloseable {
+@LauncherAppSingleton
+class FontCache @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : SafeCloseable {
 
     private val scope = MainScope() + CoroutineName("FontCache")
 
@@ -68,10 +59,61 @@ class FontCache private constructor(private val context: Context) : SafeCloseabl
                 .toList()
         }
 
-    val uiRegular = ResourceFont(context, R.font.inter_regular, "Inter v3 " + context.getString(R.string.font_weight_regular))
-    val uiMedium = ResourceFont(context, R.font.inter_medium, "Inter v3 " + context.getString(R.string.font_weight_medium))
-    val uiText = ResourceFont(context, R.font.inter_regular, "Inter v3 " + context.getString(R.string.font_weight_regular))
-    val uiTextMedium = ResourceFont(context, R.font.inter_medium, "Inter v3 " + context.getString(R.string.font_weight_medium))
+    val uiRegular = ResourceFont(
+        context,
+        R.font.googlesansflex_variable,
+        "Google Sans Flex " + context.getString(R.string.font_weight_medium),
+        mapOf(
+            FontAxes.WEIGHT to FontWeight.Normal.weight.toFloat(),
+            FontAxes.ROUNDNESS to 100f,
+            FontAxes.GRADE to 100f,
+        ),
+    )
+
+    val uiMedium = ResourceFont(
+        context,
+        R.font.googlesansflex_variable,
+        "Google Sans Flex " + context.getString(R.string.font_weight_medium),
+        mapOf(
+            FontAxes.WEIGHT to FontWeight.Medium.weight.toFloat(),
+            FontAxes.ROUNDNESS to 100f,
+            FontAxes.GRADE to 0f,
+        ),
+    )
+
+    val uiText = ResourceFont(
+        context,
+        R.font.googlesansflex_variable,
+        "Google Sans Flex " + context.getString(R.string.font_weight_medium),
+        mapOf(
+            FontAxes.WEIGHT to FontWeight.Normal.weight.toFloat(),
+            FontAxes.ROUNDNESS to 100f,
+            FontAxes.GRADE to 0f,
+        ),
+    )
+
+    val uiTextMedium = ResourceFont(
+        context,
+        R.font.googlesansflex_variable,
+        "Google Sans Flex " + context.getString(R.string.font_weight_medium),
+        mapOf(
+            FontAxes.WEIGHT to FontWeight.Medium.weight.toFloat(),
+            FontAxes.ROUNDNESS to 100f,
+            FontAxes.GRADE to 100f,
+        ),
+    )
+
+    /**
+     * A Google Sans Flex [ResourceFont] with the given variation [axes]. Used to back the AOSP
+     * Material 3 Expressive `variable-*` font family names, mirroring
+     * [app.lawnchair.ui.theme.GoogleSansFlex].
+     */
+    fun googleSansFlexVariable(axes: Map<String, Float>): ResourceFont = ResourceFont(
+        context,
+        R.font.googlesansflex_variable,
+        "Google Sans Flex",
+        axes,
+    )
 
     suspend fun getTypeface(font: Font): Typeface? {
         return loadFontAsync(font).await()?.typeface
@@ -347,21 +389,37 @@ class FontCache private constructor(private val context: Context) : SafeCloseabl
         context: Context,
         private val resId: Int,
         private val name: String,
-    ) : TypefaceFont(ResourcesCompat.getFont(context, resId)) {
+        private val axisSettings: Map<String, Float> = emptyMap(),
+    ) : TypefaceFont(createTypeface(context, resId, axisSettings)) {
 
-        private val hashCode = "ResourceFont|$name".hashCode()
+        private val hashCode = "ResourceFont|$name|$axisSettings".hashCode()
 
         override val fullDisplayName = name
-        override val composeFontFamily = FontFamily(ComposeFont(resId))
+
+        @OptIn(ExperimentalTextApi::class)
+        override val composeFontFamily = FontFamily(
+            // Don't let it fool you, removing qualifier name makes everything 10x worse
+            androidx.compose.ui.text.font.Font(
+                resId = resId,
+                variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(
+                    *axisSettings.map {
+                        androidx.compose.ui.text.font.FontVariation.Setting(it.key, it.value)
+                    }.toTypedArray(),
+                ),
+            ),
+        )
 
         override fun saveToJson(obj: JSONObject) {
             super.saveToJson(obj)
             obj.put(KEY_RESOURCE_ID, resId)
             obj.put(KEY_FAMILY_NAME, name)
+            val axesObj = JSONObject()
+            axisSettings.forEach { (k, v) -> axesObj.put(k, v) }
+            obj.put("axes", axesObj)
         }
 
         override fun equals(other: Any?): Boolean {
-            return other is ResourceFont && name == other.name
+            return other is ResourceFont && name == other.name && axisSettings == other.axisSettings
         }
 
         override fun hashCode(): Int {
@@ -369,13 +427,46 @@ class FontCache private constructor(private val context: Context) : SafeCloseabl
         }
 
         companion object {
+            private val extractionLock = Any()
+
+            private fun createTypeface(context: Context, resId: Int, axes: Map<String, Float>): Typeface? {
+                if (axes.isEmpty()) {
+                    return ResourcesCompat.getFont(context, resId)
+                }
+                return try {
+                    // Our locally stored Google Sans Flex font is stored compressed (DEFLATED)
+                    // in the APK, so openRawResourceFd() throws and the variation settings would
+                    // be silently dropped, leaving the font at its default (non-expressive) axes.
+                    val cacheFile = File(context.cacheDir, "font_res_$resId.ttf")
+                    synchronized(extractionLock) {
+                        if (!cacheFile.exists() || cacheFile.length() == 0L) {
+                            val tmpFile = File(context.cacheDir, "${cacheFile.name}.tmp")
+                            context.resources.openRawResource(resId).use { input ->
+                                tmpFile.outputStream().use { output -> input.copyTo(output) }
+                            }
+                            tmpFile.renameTo(cacheFile)
+                        }
+                    }
+                    Typeface.Builder(cacheFile)
+                        .setFontVariationSettings(FontAxes.mapToString(axes))
+                        .build()
+                } catch (e: Exception) {
+                    ResourcesCompat.getFont(context, resId)
+                }
+            }
 
             @Keep
             @JvmStatic
             fun fromJson(context: Context, obj: JSONObject): Font {
                 val resId = obj.getInt(KEY_RESOURCE_ID)
                 val name = obj.getString(KEY_FAMILY_NAME)
-                return ResourceFont(context, resId, name)
+                val axesMap = mutableMapOf<String, Float>()
+                val axesObj = obj.optJSONObject("axes")
+                axesObj?.keys()?.forEach { key ->
+                    axesMap[key] = axesObj.getDouble(key).toFloat()
+                }
+
+                return ResourceFont(context, resId, name, axesMap)
             }
         }
     }
@@ -513,7 +604,7 @@ class FontCache private constructor(private val context: Context) : SafeCloseabl
 
     companion object {
         @JvmField
-        val INSTANCE = MainThreadInitializedObject(::FontCache)
+        val INSTANCE = DaggerSingletonObject(LauncherAppComponent::getFontCache)
 
         private const val KEY_CLASS_NAME = "className"
         private const val KEY_FAMILY_NAME = "family"

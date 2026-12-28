@@ -12,21 +12,24 @@ import app.lawnchair.preferences.PreferenceManager
 import app.lawnchair.util.lookupLifecycleOwner
 import app.lawnchair.util.runOnMainThread
 import com.android.launcher3.R
-import com.android.launcher3.util.MainThreadInitializedObject
+import com.android.launcher3.dagger.ApplicationContext
+import com.android.launcher3.dagger.LauncherAppComponent
+import com.android.launcher3.dagger.LauncherAppSingleton
+import com.android.launcher3.util.DaggerSingletonObject
 import com.android.launcher3.util.SafeCloseable
+import javax.inject.Inject
 import kotlinx.coroutines.launch
 
-class FontManager private constructor(private val context: Context) : SafeCloseable {
+@LauncherAppSingleton
+class FontManager @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : SafeCloseable {
 
     private val fontCache = FontCache.INSTANCE.get(context)
 
     private val specMap = createFontMap()
 
-    init {
-        for (spec in specMap.values) {
-            fontCache.preloadFont(spec.font)
-        }
-    }
+    private val variableFonts = mutableMapOf<String, FontCache.Font>()
 
     private fun createFontMap(): Map<Int, FontSpec> {
         val sansSerif = Typeface.SANS_SERIF
@@ -49,6 +52,7 @@ class FontManager private constructor(private val context: Context) : SafeClosea
             var fontType = -1
             var fontWeight = -1
             var ap = -1
+            var fontFamily: String? = null
             context.obtainStyledAttributes(
                 attrs,
                 R.styleable.CustomFont,
@@ -56,6 +60,9 @@ class FontManager private constructor(private val context: Context) : SafeClosea
                 fontType = a.getResourceId(R.styleable.CustomFont_customFontType, -1)
                 fontWeight = a.getInt(R.styleable.CustomFont_customFontWeight, -1)
                 ap = a.getResourceId(R.styleable.CustomFont_android_textAppearance, -1)
+            }
+            context.obtainStyledAttributes(attrs, FONT_FAMILY_ATTR).use { a ->
+                fontFamily = a.getString(0)
             }
 
             if (ap != -1) {
@@ -67,6 +74,20 @@ class FontManager private constructor(private val context: Context) : SafeClosea
                         fontWeight = a.getInt(R.styleable.CustomFont_customFontWeight, -1)
                     }
                 }
+                if (fontFamily == null) {
+                    context.obtainStyledAttributes(ap, FONT_FAMILY_ATTR).use { a ->
+                        fontFamily = a.getString(0)
+                    }
+                }
+            }
+
+            val gsfAxes = GoogleSansFlexVariableFont.axesFor(fontFamily)
+            if (gsfAxes != null) {
+                val font = variableFonts.getOrPut(fontFamily!!) {
+                    fontCache.googleSansFlexVariable(gsfAxes)
+                }
+                applyFont(textView, font)
+                return
             }
 
             if (fontType != -1) {
@@ -79,21 +100,13 @@ class FontManager private constructor(private val context: Context) : SafeClosea
     @JvmOverloads
     fun setCustomFont(textView: TextView, @IdRes type: Int, style: Int = -1) {
         val spec = specMap[type] ?: return
-        val font = spec.font.createWithWeight(style)
+        applyFont(textView, spec.font.createWithWeight(style), spec.fallback)
+    }
 
-        val cachedFont = fontCache.getLoadedFont(font)
-        if (cachedFont != null) {
-            if (textView.typeface != cachedFont.typeface) {
-                textView.typeface = cachedFont.typeface
-            }
-            return
-        }
-
-        textView.typeface = spec.fallback
-
-        val lifecycleOwner = textView.context.lookupLifecycleOwner()
-        lifecycleOwner?.lifecycleScope?.launch {
-            val typeface = fontCache.getTypeface(font) ?: spec.fallback
+    private fun applyFont(textView: TextView, font: FontCache.Font, fallback: Typeface? = null) {
+        val lifecycleOwner = textView.context.lookupLifecycleOwner() ?: return
+        lifecycleOwner.lifecycleScope.launch {
+            val typeface = fontCache.getTypeface(font) ?: fallback ?: return@launch
             runOnMainThread {
                 textView.typeface = typeface
             }
@@ -112,6 +125,8 @@ class FontManager private constructor(private val context: Context) : SafeClosea
 
     companion object {
         @JvmField
-        val INSTANCE = MainThreadInitializedObject(::FontManager)
+        val INSTANCE = DaggerSingletonObject(LauncherAppComponent::getFontManager)
+
+        private val FONT_FAMILY_ATTR = intArrayOf(android.R.attr.fontFamily)
     }
 }

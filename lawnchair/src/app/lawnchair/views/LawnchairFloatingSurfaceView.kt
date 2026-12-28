@@ -34,12 +34,12 @@ import com.android.launcher3.GestureNavContract
 import com.android.launcher3.Insettable
 import com.android.launcher3.LauncherAnimUtils
 import com.android.launcher3.QuickstepTransitionManager.CONTENT_SCALE_DURATION
-import com.android.launcher3.QuickstepTransitionManager.LaunchDepthController
 import com.android.launcher3.R
 import com.android.launcher3.Utilities
+import com.android.launcher3.statehandlers.DepthController
 import com.android.launcher3.util.Executors
 import com.android.launcher3.util.MultiPropertyFactory
-import com.android.launcher3.util.window.RefreshRateTracker
+import com.android.launcher3.util.window.RefreshRateTracker.Companion.getSingleFrameMs
 import com.android.launcher3.views.FloatingIconView.getLocationBoundsForView
 import com.android.launcher3.views.FloatingIconViewCompanion.setPropertiesVisible
 import java.util.function.Consumer
@@ -89,7 +89,7 @@ class LawnchairFloatingSurfaceView @JvmOverloads constructor(
         // Remove after some time, to avoid flickering
         Executors.MAIN_EXECUTOR.handler.postDelayed(
             mRemoveViewRunnable,
-            RefreshRateTracker.getSingleFrameMs(mLauncher).toLong(),
+            mLauncher.getSingleFrameMs().toLong(),
         )
     }
 
@@ -104,9 +104,12 @@ class LawnchairFloatingSurfaceView @JvmOverloads constructor(
     private fun removeViewImmediate() {
         // Cancel any pending remove
         Executors.MAIN_EXECUTOR.handler.removeCallbacks(mRemoveViewRunnable)
-        if (isAttachedToWindow) {
-            removeViewFromParent()
-        }
+        // Remove unconditionally, matching FloatingSurfaceView. isAttachedToWindow can be false
+        // while the view is still a child of the drag layer: onNewIntent is delivered inside
+        // performResumeActivity, when the window may still be re-attaching. Skipping the removal
+        // in that window leaves the view with a parent, and the next show() crashes on addView
+        // with "The specified child already has a parent".
+        removeViewFromParent()
     }
 
     override fun isOfType(type: Int): Boolean {
@@ -167,7 +170,7 @@ class LawnchairFloatingSurfaceView @JvmOverloads constructor(
     }
 
     private fun getBackgroundAnimator(): ObjectAnimator {
-        val depthController = LaunchDepthController(mLauncher)
+        val depthController = DepthController(mLauncher)
         val targetDepth = mLauncher.stateManager.state.getDepth<LawnchairLauncher?>(mLauncher)
 
         val backgroundRadiusAnim = createDepthAnimator(
@@ -206,7 +209,7 @@ class LawnchairFloatingSurfaceView @JvmOverloads constructor(
     }
 
     private fun createDepthAnimator(
-        depthController: LaunchDepthController,
+        depthController: DepthController,
         targetDepth: Float,
         onEnd: (() -> Unit)? = null,
     ): ObjectAnimator {
@@ -218,11 +221,13 @@ class LawnchairFloatingSurfaceView @JvmOverloads constructor(
             duration = CONTENT_SCALE_DURATION.toLong() * 2
             interpolator = Interpolators.DECELERATE_2
             onEnd?.let {
-                addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        it()
-                    }
-                })
+                addListener(
+                    object : AnimatorListenerAdapter() {
+                        override fun onAnimationEnd(animation: Animator) {
+                            it()
+                        }
+                    },
+                )
             }
         }
     }
@@ -238,11 +243,10 @@ class LawnchairFloatingSurfaceView @JvmOverloads constructor(
     }
 
     fun getIcon(): View? {
-        return mLauncher.getFirstMatchForAppClose(
+        return mLauncher.getFirstHomeElementForAppClose(
             null, /* StableViewInfo */
             mContract!!.componentName.packageName,
             mContract!!.user,
-            false, /* supportsAllAppsState */
         )
     }
 
@@ -396,7 +400,7 @@ class LawnchairFloatingSurfaceView @JvmOverloads constructor(
          */
         fun show(launcher: LawnchairLauncher, contract: GestureNavContract?) {
             val view: LawnchairFloatingSurfaceView =
-                launcher.viewCache.getView<LawnchairFloatingSurfaceView?>(
+                launcher.viewCache.getView(
                     R.layout.floating_surface_view,
                     launcher,
                     launcher.dragLayer,
@@ -405,15 +409,17 @@ class LawnchairFloatingSurfaceView @JvmOverloads constructor(
             view.mIsOpen = true
 
             val anim = AnimatorSet()
-            val startDelay = RefreshRateTracker.getSingleFrameMs(launcher)
+            val startDelay = launcher.getSingleFrameMs()
             val launcherContentAnimator: Pair<AnimatorSet?, Runnable?> =
                 view.getLauncherContentAnimator(startDelay)
             anim.playTogether(launcherContentAnimator.first, view.getBackgroundAnimator())
-            anim.addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    launcherContentAnimator.second!!.run()
-                }
-            })
+            anim.addListener(
+                object : AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: Animator) {
+                        launcherContentAnimator.second!!.run()
+                    }
+                },
+            )
 
             view.removeViewImmediate()
             launcher.dragLayer.addView(view)

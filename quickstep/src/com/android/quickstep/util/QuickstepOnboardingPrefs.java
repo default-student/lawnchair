@@ -82,7 +82,7 @@ public class QuickstepOnboardingPrefs {
                 public void onStateTransitionComplete(LauncherState finalState) {
                     HotseatPredictionController client = launcher.getHotseatPredictionController();
                     if (mFromAllApps && finalState == NORMAL && client.hasPredictions()) {
-                        if (!launcher.getDeviceProfile().isTablet
+                        if (!launcher.getDeviceProfile().getDeviceProperties().isTablet()
                                 && HOTSEAT_DISCOVERY_TIP_COUNT.increment(launcher)) {
                             client.showEdu();
                             stateManager.removeStateListener(this);
@@ -105,8 +105,15 @@ public class QuickstepOnboardingPrefs {
                     if (toState == NORMAL) {
                         return;
                     }
+                    
+                    // LC-Note: Always use default home page feature touch this place!
+                    int targetPage = launcher.getWorkspace().isDefaultHomePageEverywhereEnabled()
+                            ? launcher.getWorkspace().getDefaultPage()
+                            : Workspace.DEFAULT_PAGE;
+                    
                     mShouldIncreaseCount = toState == HINT_STATE
-                            && launcher.getWorkspace().getNextPage() == Workspace.DEFAULT_PAGE;
+                            && launcher.getWorkspace().getNextPage() == targetPage
+                            && launcher.isCanShowAllAppsEducationView();
                 }
 
                 @Override

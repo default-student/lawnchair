@@ -24,6 +24,8 @@ import android.graphics.Rect
 import android.util.Log
 import android.view.WindowInsetsController.Appearance
 import android.window.TaskSnapshot
+import app.lawnchair.compat.LawnchairQuickstepCompat
+import app.lawnchair.compat.TaskSnapshotCompat
 
 /** Data for a single thumbnail. */
 data class ThumbnailData(
@@ -47,19 +49,24 @@ data class ThumbnailData(
     companion object {
         private fun makeThumbnail(snapshot: TaskSnapshot): Bitmap {
             var thumbnail: Bitmap? = null
-            try {
-                snapshot.hardwareBuffer?.use { buffer ->
-                    thumbnail = Bitmap.wrapHardwareBuffer(buffer, snapshot.colorSpace)
+            if (LawnchairQuickstepCompat.ATLEAST_CINNAMON_BUN) {
+                // LC-Note: Android 17 (API 37) wraps TaskSnapshot via wrapToBitmap() + closeBuffer().
+                thumbnail = TaskSnapshotCompat.wrapToBitmap(snapshot)
+            } else {
+                try {
+                    snapshot.hardwareBuffer?.use { buffer ->
+                        thumbnail = Bitmap.wrapHardwareBuffer(buffer, snapshot.colorSpace)
+                    }
+                } catch (ex: IllegalArgumentException) {
+                    // TODO(b/157562905): Workaround for a crash when we get a snapshot without this
+                    // state
+                    Log.e(
+                        "ThumbnailData",
+                        "Unexpected snapshot without USAGE_GPU_SAMPLED_IMAGE: " +
+                            "${snapshot.hardwareBuffer}",
+                        ex,
+                    )
                 }
-            } catch (ex: IllegalArgumentException) {
-                // TODO(b/157562905): Workaround for a crash when we get a snapshot without this
-                // state
-                Log.e(
-                    "ThumbnailData",
-                    "Unexpected snapshot without USAGE_GPU_SAMPLED_IMAGE: " +
-                        "${snapshot.hardwareBuffer}",
-                    ex
-                )
             }
 
             return thumbnail
@@ -69,10 +76,15 @@ data class ThumbnailData(
         }
 
         @JvmStatic
-        fun wrap(taskIds: IntArray?, snapshots: Array<TaskSnapshot>?): HashMap<Int, ThumbnailData> {
+        fun wrap(
+            taskIds: IntArray?,
+            snapshots: Array<TaskSnapshot?>?,
+        ): HashMap<Int, ThumbnailData> {
             return hashMapOf<Int, ThumbnailData>().apply {
                 if (taskIds != null && snapshots != null && taskIds.size == snapshots.size) {
-                    repeat(snapshots.size) { put(taskIds[it], fromSnapshot(snapshots[it])) }
+                    repeat(snapshots.size) {
+                        snapshots[it]?.let { snapshot -> put(taskIds[it], fromSnapshot(snapshot)) }
+                    }
                 }
             }
         }

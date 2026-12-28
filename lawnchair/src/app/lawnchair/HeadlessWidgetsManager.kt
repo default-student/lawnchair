@@ -9,11 +9,16 @@ import android.content.Context
 import android.content.Intent
 import android.widget.RemoteViews
 import androidx.core.content.edit
-import com.android.launcher3.Utilities
-import com.android.launcher3.util.MainThreadInitializedObject
+import com.android.launcher3.LauncherPrefs
+import com.android.launcher3.dagger.ApplicationContext
+import com.android.launcher3.dagger.LauncherAppComponent
+import com.android.launcher3.dagger.LauncherAppSingleton
+import com.android.launcher3.util.DaggerSingletonObject
 import com.android.launcher3.util.SafeCloseable
+import javax.inject.Inject
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
@@ -23,10 +28,13 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.plus
 
-class HeadlessWidgetsManager(private val context: Context) : SafeCloseable {
+@LauncherAppSingleton
+class HeadlessWidgetsManager @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : SafeCloseable {
 
     private val scope = MainScope() + CoroutineName("HeadlessWidgetsManager")
-    private val prefs = Utilities.getDevicePrefs(context)
+    private val prefs = LauncherPrefs.getDevicePrefs(context)
     private val widgetManager = AppWidgetManager.getInstance(context)
     private val host = HeadlessAppWidgetHost(context)
     private val widgetsMap = mutableMapOf<String, Widget>()
@@ -35,12 +43,16 @@ class HeadlessWidgetsManager(private val context: Context) : SafeCloseable {
         host.startListening()
     }
 
+    @Synchronized
     fun getWidget(info: AppWidgetProviderInfo, prefKey: String): Widget {
-        val widget = widgetsMap.getOrPut(prefKey) { Widget(info, prefKey) }
-        check(info.provider == widget.info.provider) {
-            "widget $prefKey was created with a different provider"
+        val existing = widgetsMap[prefKey]
+        if (existing != null && existing.info.provider == info.provider) {
+            return existing
         }
-        return widget
+
+        return Widget(this, info, prefKey).also {
+            widgetsMap[prefKey] = it
+        }
     }
 
     fun subscribeUpdates(info: AppWidgetProviderInfo, prefKey: String): Flow<AppWidgetHostView> {
@@ -52,7 +64,9 @@ class HeadlessWidgetsManager(private val context: Context) : SafeCloseable {
     }
 
     override fun close() {
-        TODO("Not yet implemented")
+        scope.cancel()
+        host.stopListening()
+        widgetsMap.clear()
     }
 
     private class HeadlessAppWidgetHost(context: Context) : AppWidgetHost(context, 1028) {
@@ -78,20 +92,24 @@ class HeadlessWidgetsManager(private val context: Context) : SafeCloseable {
         }
     }
 
-    inner class Widget internal constructor(val info: AppWidgetProviderInfo, private val prefKey: String) {
+    class Widget internal constructor(
+        private val manager: HeadlessWidgetsManager,
+        val info: AppWidgetProviderInfo,
+        private val prefKey: String,
+    ) {
 
-        private var widgetId = prefs.getInt(prefKey, -1)
+        private var widgetId = manager.prefs.getInt(prefKey, -1)
         val isBound: Boolean
-            get() = widgetManager.getAppWidgetInfo(widgetId)?.provider == info.provider
+            get() = widgetId > -1 && manager.widgetManager.getAppWidgetInfo(widgetId)?.provider == info.provider
         val updates = callbackFlow {
-            val view = host.createView(context, widgetId, info) as HeadlessAppWidgetHostView
+            val view = manager.host.createView(manager.context, widgetId, info) as HeadlessAppWidgetHostView
             trySend(view)
             view.updateCallback = { trySend(it) }
-            awaitClose()
+            awaitClose { view.updateCallback = null }
         }
             .onStart { if (!isBound) throw WidgetNotBoundException() }
             .shareIn(
-                scope,
+                manager.scope,
                 SharingStarted.WhileSubscribed(),
                 replay = 1,
             )
@@ -103,11 +121,11 @@ class HeadlessWidgetsManager(private val context: Context) : SafeCloseable {
         fun bind() {
             if (!isBound) {
                 if (widgetId > -1) {
-                    host.deleteAppWidgetId(widgetId)
+                    manager.host.deleteAppWidgetId(widgetId)
                 }
 
-                widgetId = host.allocateAppWidgetId()
-                widgetManager.bindAppWidgetIdIfAllowed(
+                widgetId = manager.host.allocateAppWidgetId()
+                manager.widgetManager.bindAppWidgetIdIfAllowed(
                     widgetId,
                     info.profile,
                     info.provider,
@@ -115,7 +133,7 @@ class HeadlessWidgetsManager(private val context: Context) : SafeCloseable {
                 )
             }
 
-            prefs.edit { putInt(prefKey, widgetId) }
+            manager.prefs.edit { putInt(prefKey, widgetId) }
         }
 
         fun getBindIntent() = Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
@@ -127,6 +145,6 @@ class HeadlessWidgetsManager(private val context: Context) : SafeCloseable {
 
     companion object {
 
-        val INSTANCE = MainThreadInitializedObject(::HeadlessWidgetsManager)
+        val INSTANCE = DaggerSingletonObject(LauncherAppComponent::getHeadlessWidgetsManager)
     }
 }

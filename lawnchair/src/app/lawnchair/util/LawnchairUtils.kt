@@ -29,6 +29,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.content.res.Resources
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
@@ -38,23 +39,30 @@ import android.net.Uri
 import android.os.Build
 import android.os.Looper
 import android.provider.OpenableColumns
+import android.util.Log
 import android.util.Size
 import android.view.View
 import android.widget.TextView
+import androidx.compose.ui.util.lerp
 import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.luminance
 import androidx.core.os.UserManagerCompat
 import app.lawnchair.preferences.PreferenceManager
 import app.lawnchair.preferences2.PreferenceManager2
+import app.lawnchair.preferences2.firstCached
 import app.lawnchair.theme.color.ColorOption
 import app.lawnchair.theme.color.tokens.ColorTokens
+import com.android.launcher3.BaseActivity
+import com.android.launcher3.BuildConfig
 import com.android.launcher3.R
 import com.android.launcher3.Utilities
 import com.android.launcher3.util.Executors.MAIN_EXECUTOR
 import com.android.launcher3.util.Themes
+import com.android.launcher3.views.ActivityContext
 import com.android.systemui.shared.system.QuickStepContract
-import com.patrykmichalik.opto.core.firstBlocking
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.ExecutionException
@@ -89,8 +97,18 @@ fun restartLauncher(context: Context) {
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     val componentName = intent!!.resolveActivity(pm)
     if (context.packageName != componentName.packageName) {
-        intent = pm.getLaunchIntentForPackage(context.packageName)
-            ?.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        // Restart through a home-category intent pinned to our own package instead of
+        // PackageManager.getLaunchIntentForPackage(), which builds a CATEGORY_LAUNCHER
+        // (standard-typed) intent to the home activity. Some Android 8-10 OEM ROMs react
+        // to that launch by trying to re-type the home task and killing the app with
+        // RemoteServiceException("Can't change activity type once set: …
+        // mActivityType=home} activityType=standard") via SCHEDULE_CRASH, which cannot
+        // be caught. The resolved activity and flags are unchanged: NEW_TASK was already
+        // implied by the launch intent, CLEAR_TOP stays.
+        intent = Intent(Intent.ACTION_MAIN)
+            .addCategory(Intent.CATEGORY_HOME)
+            .setPackage(context.packageName)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
     restartLauncher(context, intent)
 }
@@ -142,8 +160,9 @@ fun supportsRoundedCornersOnWindows(context: Context): Boolean {
 
 fun overrideAllAppsTextColor(textView: TextView) {
     val context = textView.context
+    val luminance = getAllAppsBaseColor(context, ColorTokens.AllAppsScrimColor.resolveColor(context)).luminance
     val opacity = PreferenceManager.getInstance(context).drawerOpacity.get()
-    if (opacity <= 0.3f) {
+    if (luminance > 0.5f || opacity <= 0.3f) {
         textView.setTextColor(Themes.getAttrColor(context, R.attr.allAppsAlternateTextColor))
     }
 }
@@ -169,25 +188,85 @@ val View?.pendingIntent get() = this?.getTag(pendingIntentTagId) as? PendingInte
 
 fun getFolderPreviewAlpha(context: Context): Int {
     val prefs2 = PreferenceManager2.getInstance(context)
-    return (prefs2.folderPreviewBackgroundOpacity.firstBlocking() * 255).toInt()
+    return (prefs2.folderPreviewBackgroundOpacity.firstCached() * 255).toInt()
 }
 
 fun getFolderBackgroundAlpha(context: Context): Int {
     val prefs2 = PreferenceManager2.getInstance(context)
-    return (prefs2.folderBackgroundOpacity.firstBlocking() * 255).toInt()
+    return (prefs2.folderBackgroundOpacity.firstCached() * 255).toInt()
 }
 
-fun getAllAppsScrimColor(context: Context): Int {
-    val opacity = PreferenceManager.getInstance(context).drawerOpacity.get()
+/**
+ * Custom folder color from preferences, or `0` when the theme default should be used.
+ *
+ * Note: pure black (`#FF000000`) is a valid custom color and is not treated as default.
+ */
+fun getCustomFolderColor(context: Context): Int {
     val prefs2 = PreferenceManager2.getInstance(context)
-    var scrimColor = ColorTokens.AllAppsScrimColor.resolveColor(context)
-    val colorOptions: ColorOption = prefs2.appDrawerBackgroundColor.firstBlocking()
-    val color = colorOptions.colorPreferenceEntry.lightColor.invoke(context)
-    if (color != 0) {
-        scrimColor = color
+    val option = prefs2.folderColor.firstCached()
+    val entry = option.colorPreferenceEntry
+    // lightColor is the sentinel for "use the theme default" (0). darkColor is always non-zero
+    // (it falls back to lightenColor()), so the default check must be made on lightColor first.
+    val lightColor = entry.lightColor(context)
+    if (lightColor == 0) return 0
+    // A colour the user picked by hand is used exactly as picked. Only the dynamic sources
+    // (system accent, wallpaper) carry a meaningful separate dark variant.
+    if (option is ColorOption.CustomColor) return lightColor
+    return if (Utilities.isDarkTheme(context)) entry.darkColor(context) else lightColor
+}
+
+/** Closed-folder preview circle color (includes preview opacity). */
+fun resolveFolderPreviewColor(context: Context): Int {
+    val custom = getCustomFolderColor(context)
+    val base = if (custom != 0) {
+        custom
+    } else {
+        ColorTokens.FolderPreviewColor.resolveColor(context)
     }
-    val alpha = (opacity * 255).roundToInt()
-    return ColorUtils.setAlphaComponent(scrimColor, alpha)
+    return ColorUtils.setAlphaComponent(base, getFolderPreviewAlpha(context))
+}
+
+/**
+ * Open-folder background fill color.
+ * Opacity is applied separately via [getFolderBackgroundAlpha] on the drawable.
+ */
+fun resolveFolderBackgroundColor(context: Context): Int {
+    val custom = getCustomFolderColor(context)
+    return if (custom != 0) {
+        custom
+    } else {
+        ColorTokens.FolderBackgroundColor.resolveColor(context)
+    }
+}
+
+/** Get the actual folder anim duration with user's speed setting applied in milliseconds */
+fun getFolderAnimDuration(context: Context): Int {
+    val prefs2 = PreferenceManager2.getInstance(context)
+    val speed = prefs2.folderAnimationSpeed.firstCached(prefs2)
+    val baseDuration = context.resources.getInteger(R.integer.config_materialFolderExpandDuration)
+    return (baseDuration + speed.durationDelta).coerceAtLeast(context.resources.getInteger(R.integer.config_folderDelay))
+}
+
+/** Get folder anim duration delta in milliseconds */
+fun getFolderAnimDurationDelta(context: Context): Int {
+    val prefs2 = PreferenceManager2.getInstance(context)
+    return prefs2.folderAnimationSpeed.firstCached(prefs2).durationDelta
+}
+
+/** Apply Lawnchair custom allapps colour to the provided colour */
+private fun getAllAppsBaseColor(context: Context, defaultColor: Int): Int {
+    val prefs2 = PreferenceManager2.getInstance(context)
+    val colorOptions: ColorOption = prefs2.appDrawerBackgroundColor.firstCached()
+    val color = colorOptions.colorPreferenceEntry.lightColor.invoke(context)
+    val baseColor = if (color != 0) color else defaultColor
+    return ColorUtils.setAlphaComponent(baseColor, 255)
+}
+
+/** Apply Lawnchair custom allapps opacity and colour to the provided colour */
+fun getAllAppsBackgroundColor(context: Context, defaultColor: Int): Int {
+    val prefs = PreferenceManager.getInstance(context)
+    val userOpacity = prefs.drawerOpacity.get()
+    return ColorUtils.setAlphaComponent(getAllAppsBaseColor(context, defaultColor), (userOpacity * 255).roundToInt())
 }
 
 fun Context.checkPackagePermission(packageName: String, permissionName: String): Boolean {
@@ -272,6 +351,88 @@ fun Context.getDefaultResolveInfo(): ResolveInfo? {
     return packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
 }
 
+/**
+ * Parses a version code into [Major, Minor, Stage, Release, Patch].
+ * Handles both 8-digit (AA_BB_CC_DD) and 10-digit (AA_BB_CC_DD_EE) formats.
+ *
+ * Lawnchair format has: [Major, Minor, Stage, Release]
+ *
+ * pE format has: [Major, Minor, Stage, Release, Patch]
+ */
+private fun versionParser(version: Long): List<Int> {
+    var ver = version
+
+    // If version is less than 1 Billion (1,000,000,000), it is likely the 8-digit format
+    // (AA_BB_CC_DD). Multiply by 100 to shift it to 10-digit format equivalent
+    // (AA_BB_CC_DD_00), so the math below works for both.
+    if (ver < 1_000_000_000L) {
+        ver *= 100
+    }
+
+    val patch = (ver % 100).toInt() // EE
+    val release = ((ver / 100) % 100).toInt() // DD
+    val stage = ((ver / 10000) % 100).toInt() // CC
+    val minor = ((ver / 1000000) % 100).toInt() // BB
+    val major = ((ver / 100000000)).toInt() // AA
+
+    return listOf(major, minor, stage, release, patch)
+}
+
+// pE-TODO: Make this actually sensible because the writing is really non-sense after re-reading for fourth time
+
+/**
+ * Get both current and APK version for the purpose of comparing them.
+ * Returns a [Pair] of (current build version, apk build version) or null if parsing fails.
+ */
+fun Context.getApkVersionComparison(apkFile: File): Pair<List<Int>, List<Int>>? {
+    val pm = packageManager
+
+    val info = pm.getPackageArchiveInfo(apkFile.absolutePath, 0)
+        ?: return null
+
+    val apkVersionCode = if (Utilities.ATLEAST_P) {
+        info.longVersionCode
+    } else {
+        @Suppress("DEPRECATION")
+        info.versionCode.toLong()
+    }
+
+    val currentVersionCode = if (Utilities.ATLEAST_P) {
+        pm.getPackageInfo(packageName, 0).longVersionCode
+    } else {
+        BuildConfig.VERSION_CODE.toLong()
+    }
+
+    val apkParsed = versionParser(apkVersionCode)
+    val currentParsed = versionParser(currentVersionCode)
+
+    Log.d("UpdateCheck", "Current: $currentParsed, APK: $apkParsed")
+
+    return Pair(currentParsed, apkParsed)
+}
+
+// pE-TODO: Make this actually sensible because the writing is really non-sense after re-reading for fourth time
+
+/**
+ * Get current version for the purpose of comparing them.
+ * Returns a [Pair] of (current build version, apk build version else null)
+ */
+fun Context.getApkVersionComparison(): Pair<List<Int>, Nothing?> {
+    val pm = packageManager
+
+    val currentVersionCode = if (Utilities.ATLEAST_P) {
+        pm.getPackageInfo(packageName, 0).longVersionCode
+    } else {
+        BuildConfig.VERSION_CODE.toLong()
+    }
+
+    val currentParsed = versionParser(currentVersionCode)
+
+    Log.d("UpdateCheck", "Current: $currentParsed")
+
+    return Pair(currentParsed, null)
+}
+
 fun Drawable.toBitmap(): Bitmap {
     if (this is BitmapDrawable) {
         return bitmap
@@ -322,4 +483,35 @@ inline fun <T> listWhileNotNull(generator: () -> T?): List<T> = mutableListOf<T>
     }
 }
 
-fun String.toTitleCase(): String = splitToSequence(" ").map { replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() } }.joinToString(" ")
+fun String.toTitleCase(): String = splitToSequence(" ")
+    .map { word -> word.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() } }
+    .joinToString(" ")
+
+/**
+ * Calculate an `inSampleSize` as a power of 2 so that a decoded bitmap stays as small as possible
+ * while both dimensions remain >= [reqWidth] / [reqHeight].
+ */
+fun calculateInSampleSize(rawWidth: Int, rawHeight: Int, reqWidth: Int, reqHeight: Int): Int {
+    var inSampleSize = 1
+    if (rawHeight > reqHeight || rawWidth > reqWidth) {
+        val halfHeight = rawHeight / 2
+        val halfWidth = rawWidth / 2
+        while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
+            inSampleSize *= 2
+        }
+    }
+    return inSampleSize
+}
+
+/**
+ * Decode a bitmap from [path] downsampled to roughly [reqWidth] x [reqHeight] to avoid loading
+ * full-resolution images into small views. Returns null if the file cannot be decoded.
+ */
+fun decodeSampledBitmapFromFile(path: String, reqWidth: Int, reqHeight: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqWidth, reqHeight)
+    }
+    return BitmapFactory.decodeFile(path, options)
+}

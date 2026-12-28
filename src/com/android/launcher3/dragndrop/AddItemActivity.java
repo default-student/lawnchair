@@ -22,6 +22,7 @@ import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCH
 import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_ADD_EXTERNAL_ITEM_DRAGGED;
 import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_ADD_EXTERNAL_ITEM_PLACED_AUTOMATICALLY;
 import static com.android.launcher3.logging.StatsLogManager.LauncherEvent.LAUNCHER_ADD_EXTERNAL_ITEM_START;
+import static com.android.launcher3.icons.cache.CacheLookupFlag.DEFAULT_LOOKUP_FLAG;
 import static com.android.launcher3.util.Executors.MAIN_EXECUTOR;
 import static com.android.launcher3.util.Executors.MODEL_EXECUTOR;
 import static com.android.launcher3.widget.WidgetSections.NO_CATEGORY;
@@ -52,6 +53,7 @@ import android.os.Looper;
 import android.os.UserHandle;
 import android.util.Pair;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.View.DragShadowBuilder;
@@ -72,7 +74,8 @@ import com.android.launcher3.LauncherAppState;
 import com.android.launcher3.R;
 import com.android.launcher3.icons.BaseIconFactory;
 import com.android.launcher3.icons.LauncherIcons;
-import com.android.launcher3.icons.ShortcutCachingLogic;
+import com.android.launcher3.icons.CacheableShortcutInfo;
+import com.android.launcher3.model.ItemInstallQueue;
 import com.android.launcher3.logging.FileLog;
 import com.android.launcher3.logging.StatsLogManager;
 import com.android.launcher3.model.ItemInstallQueue;
@@ -90,6 +93,7 @@ import com.android.launcher3.dragndrop.BaseItemDragListener;
 import com.android.launcher3.util.ApiWrapper;
 import com.android.launcher3.util.ComponentKey;
 import com.android.launcher3.util.PackageManagerHelper;
+import com.android.launcher3.util.ApplicationInfoWrapper;
 import com.android.launcher3.util.SystemUiController;
 import com.android.launcher3.views.AbstractSlideInView;
 import com.android.launcher3.views.BaseDragLayer;
@@ -119,6 +123,7 @@ public class AddItemActivity extends BaseActivity
         WidgetCell.PreviewReadyListener {
 
     private static final int SHADOW_SIZE = 10;
+    private static final String TAG = "AddItemActivity";
 
     private static final int REQUEST_BIND_APPWIDGET = 11;
     private static final String STATE_EXTRA_WIDGET_ID = "state.widget.id";
@@ -207,8 +212,8 @@ public class AddItemActivity extends BaseActivity
             finish();
             return;
         }
-        ApplicationInfo info = PackageManagerHelper.INSTANCE.get(this)
-                .getApplicationInfo(targetApp.packageName, targetApp.user, 0);
+        ApplicationInfo info = new ApplicationInfoWrapper(
+                this, targetApp.packageName, targetApp.user).getInfo();
         if (info == null) {
             finish();
             return;
@@ -350,7 +355,7 @@ public class AddItemActivity extends BaseActivity
                 new PinShortcutRequestActivityInfo(mRequest, this);
         mWidgetCell.getWidgetView().setTag(new PendingAddShortcutInfo(shortcutInfo));
         applyWidgetItemAsync(
-                () -> new WidgetItem(shortcutInfo, mApp.getIconCache(), getPackageManager()));
+                () -> new WidgetItem(shortcutInfo, mApp.getIconCache()));
         return new PackageItemInfo(mRequest.getShortcutInfo().getPackage(),
                 mRequest.getShortcutInfo().getUserHandle());
     }
@@ -401,8 +406,7 @@ public class AddItemActivity extends BaseActivity
         mWidgetCell.getWidgetView().setTag(new PendingAddShortcutInfo(
                 mPrivateShareConfigActivityInfo));
         applyWidgetItemAsync(() -> new WidgetItem(mPrivateShareConfigActivityInfo,
-                mApp.getIconCache(),
-                getPackageManager()));
+                mApp.getIconCache()));
         return new PackageItemInfo(PrivateShareShortcutTask.PUBLISHER_PACKAGE,
                 mPrivateShareUser);
     }
@@ -498,7 +502,7 @@ public class AddItemActivity extends BaseActivity
             LauncherActivityInfo alias = mPrivateShareAlias;
             MODEL_EXECUTOR.execute(() -> {
                 try {
-                    mApp.getIconCache().getTitleAndIcon(item, alias, false /* useLowResIcon */);
+                    mApp.getIconCache().getTitleAndIcon(item, alias, DEFAULT_LOOKUP_FLAG);
                     mApp.getIconCache().getShortcutIcon(item, marker);
                 } catch (RuntimeException e) {
                     FileLog.e("AddItemActivity",
@@ -513,7 +517,15 @@ public class AddItemActivity extends BaseActivity
             ShortcutInfo shortcutInfo = mRequest.getShortcutInfo();
             ItemInstallQueue.INSTANCE.get(this).queueItem(shortcutInfo);
             logCommand(LAUNCHER_ADD_EXTERNAL_ITEM_PLACED_AUTOMATICALLY);
-            mRequest.accept();
+            // accept() can rethrow a system-side exception as a RuntimeException (see
+            // PinRequestHelper); close the sheet instead of crashing.
+            try {
+                mRequest.accept();
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Failed to accept pin shortcut request", e);
+                mSlideInView.close(/* animate= */ true);
+                return;
+            }
             CharSequence label = shortcutInfo.getLongLabel();
             if (TextUtils.isEmpty(label)) {
                 label = shortcutInfo.getShortLabel();
@@ -544,8 +556,8 @@ public class AddItemActivity extends BaseActivity
         try {
             persistPrivateShareTitle(this, alias, title);
             stage = "queue item for workspace";
-            mApp.getModel().addAndBindAddedWorkspaceItems(Collections.singletonList(
-                    Pair.create((ItemInfo) appInfo, (Object) null)));
+            ItemInstallQueue.INSTANCE.get(this).addItemsToWorkspace(mApp.getModel(),
+                    Collections.singletonList(Pair.create((ItemInfo) appInfo, (Object) null)));
             stage = "send accessibility event";
             logCommand(LAUNCHER_ADD_EXTERNAL_ITEM_PLACED_AUTOMATICALLY);
             sendWidgetAddedToScreenAccessibilityEvent(title);
@@ -726,11 +738,11 @@ public class AddItemActivity extends BaseActivity
             AppInfo appInfo = new AppInfo(mContext, alias, profile);
             LauncherAppState app = LauncherAppState.getInstance(mContext);
             if (Looper.myLooper() == MODEL_EXECUTOR.getHandler().getLooper()) {
-                app.getIconCache().getTitleAndIcon(appInfo, alias, false /* useLowResIcon */);
+                app.getIconCache().getTitleAndIcon(appInfo, alias, DEFAULT_LOOKUP_FLAG);
                 app.getIconCache().getShortcutIcon(appInfo, marker);
             } else {
                 int density = LauncherAppState.getIDP(mContext).fillResIconDpi;
-                Drawable icon = ShortcutCachingLogic.getIcon(mContext, marker, density);
+                Drawable icon = CacheableShortcutInfo.getIcon(mContext, marker, density);
                 if (icon == null) icon = alias.getIcon(density);
                 if (icon != null) {
                     try (LauncherIcons icons = LauncherIcons.obtain(mContext)) {

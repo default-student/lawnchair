@@ -51,7 +51,7 @@ public class PrivateShareShortcutTask implements ModelUpdateTask {
     @Override
     public void execute(@NonNull ModelTaskController taskController,
             @NonNull BgDataModel dataModel, @NonNull AllAppsList apps) {
-        Context context = taskController.getApp().getContext();
+        Context context = taskController.getContext();
         if (!isAllowed(context, mUser)) {
             return;
         }

@@ -19,6 +19,7 @@ package com.android.systemui.shared.navigationbar;
 import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
+import android.companion.virtualdevice.flags.Flags;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.CanvasProperty;
@@ -27,6 +28,8 @@ import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.RecordingCanvas;
 import android.graphics.drawable.Drawable;
+import android.os.Build.VERSION;
+import android.os.Build.VERSION_CODES_FULL;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Trace;
@@ -80,6 +83,7 @@ public class KeyButtonRipple extends Drawable {
     private final Interpolator mInterpolator = new LogInterpolator();
     private boolean mSupportHardware;
     private final View mTargetView;
+    private final int mTapTimeoutMillis;
     private final Handler mHandler = new Handler();
 
     private final HashSet<Animator> mRunningAnimations = new HashSet<>();
@@ -101,6 +105,20 @@ public class KeyButtonRipple extends Drawable {
         mMaxWidthResource = maxWidthResource;
         mMaxWidth = ctx.getResources().getDimensionPixelSize(maxWidthResource);
         mTargetView = targetView;
+        // LC-Note: Platform aconfig Flags class is not exposed at runtime on Android 17.
+        boolean useViewConfigurationApis = false;
+        if (VERSION.SDK_INT_FULL >= 3600001) {
+            try {
+                useViewConfigurationApis = Flags.viewconfigurationApis();
+            } catch (LinkageError ignored) {
+                // Default to false when platform Flags class is unavailable.
+            }
+        }
+        if (useViewConfigurationApis) {
+            mTapTimeoutMillis = ViewConfiguration.get(mTargetView.getContext()).getTapTimeoutMillis();
+        } else {
+            mTapTimeoutMillis = ViewConfiguration.getTapTimeout();
+        }
     }
 
     public void updateResources() {
@@ -338,7 +356,7 @@ public class KeyButtonRipple extends Drawable {
             if (mDelayTouchFeedback) {
                 if (mRunningAnimations.isEmpty()) {
                     mHandler.removeCallbacksAndMessages(null);
-                    mHandler.postDelayed(this::enterSoftware, ViewConfiguration.getTapTimeout());
+                    mHandler.postDelayed(this::enterSoftware, mTapTimeoutMillis);
                 } else if (mVisible) {
                     enterSoftware();
                 }
@@ -383,7 +401,7 @@ public class KeyButtonRipple extends Drawable {
             if (mDelayTouchFeedback) {
                 if (mRunningAnimations.isEmpty()) {
                     mHandler.removeCallbacksAndMessages(null);
-                    mHandler.postDelayed(this::enterHardware, ViewConfiguration.getTapTimeout());
+                    mHandler.postDelayed(this::enterHardware, mTapTimeoutMillis);
                 } else if (mVisible) {
                     enterHardware();
                 }

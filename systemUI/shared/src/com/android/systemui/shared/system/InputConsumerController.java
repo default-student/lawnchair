@@ -20,7 +20,6 @@ import static android.view.Display.DEFAULT_DISPLAY;
 import static android.view.WindowManager.INPUT_CONSUMER_RECENTS_ANIMATION;
 
 import android.os.Binder;
-import android.os.Build;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.RemoteException;
@@ -32,9 +31,9 @@ import android.view.InputChannel;
 import android.view.InputEvent;
 import android.view.WindowManagerGlobal;
 
+import app.lawnchair.compat.InputConsumerCompat;
+
 import java.io.PrintWriter;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 
 /**
  * Manages the input consumer that allows the SystemUI to directly receive input.
@@ -140,43 +139,23 @@ public class InputConsumerController {
      */
     public void registerInputConsumer() {
         if (mInputEventReceiver == null) {
-            final InputChannel inputChannel = new InputChannel();
+            // LC-Note: Android 17 (API 37) removed InputChannel() and returns InputChannel directly.
+            InputChannel inputChannel = null;
             try {
-                // Hook for Android P (9) to VANILLA_ICE_CREAM (15), where the method signature changed
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                    && Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                    hookDestroyInputConsumer(mWindowManager);
-                } else {
-                    mWindowManager.destroyInputConsumer(mToken, DEFAULT_DISPLAY);
-                }
-                
-                mWindowManager.createInputConsumer(mToken, mName, DEFAULT_DISPLAY, inputChannel);
+                mWindowManager.destroyInputConsumer(mToken, DEFAULT_DISPLAY);
+                inputChannel = InputConsumerCompat.createInputConsumer(
+                        mWindowManager, mToken, mName, DEFAULT_DISPLAY);
             } catch (RemoteException e) {
                 Log.e(TAG, "Failed to create input consumer", e);
             }
-            mInputEventReceiver = new InputEventReceiver(inputChannel, Looper.myLooper(),
-                    Choreographer.getInstance());
-            if (mRegistrationListener != null) {
-                mRegistrationListener.onRegistrationChanged(true /* isRegistered */);
+            if (inputChannel != null) {
+                mInputEventReceiver = new InputEventReceiver(inputChannel, Looper.myLooper(),
+                        Choreographer.getInstance());
+                if (mRegistrationListener != null) {
+                    mRegistrationListener.onRegistrationChanged(true /* isRegistered */);
+                }
             }
         }
-    }
-
-
-    /**
-     * IWindowManager @destroyInputConsumer reflection
-     */
-    private void hookDestroyInputConsumer(IWindowManager mWindowManager) throws RemoteException {
-        try {
-            Class<?> iWindowManagerClass = Class.forName("android.view.IWindowManager");
-            Method destroyInputConsumerMethod = iWindowManagerClass.getMethod("destroyInputConsumer", String.class, int.class);
-            destroyInputConsumerMethod.invoke(mWindowManager, mName, DEFAULT_DISPLAY);
-        } catch (ClassNotFoundException | NoSuchMethodException | IllegalAccessException |
-                 InvocationTargetException e) {
-            Log.e(TAG, "Failed to invoke destroyInputConsumer", e);
-            mWindowManager.destroyInputConsumer(mToken, DEFAULT_DISPLAY);
-        }
-
     }
 
     /**
@@ -185,13 +164,7 @@ public class InputConsumerController {
     public void unregisterInputConsumer() {
         if (mInputEventReceiver != null) {
             try {
-                // Hook for Android P (9) to VANILLA_ICE_CREAM (15), where the method signature changed
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
-                    && Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                    hookDestroyInputConsumer(mWindowManager);
-                } else {
-                    mWindowManager.destroyInputConsumer(mToken, DEFAULT_DISPLAY);
-                }
+                mWindowManager.destroyInputConsumer(mToken, DEFAULT_DISPLAY);
             } catch (RemoteException e) {
                 Log.e(TAG, "Failed to destroy input consumer", e);
             }

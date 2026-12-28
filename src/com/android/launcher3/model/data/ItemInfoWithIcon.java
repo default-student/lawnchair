@@ -16,15 +16,22 @@
 
 package com.android.launcher3.model.data;
 
+import static com.android.launcher3.icons.BitmapInfo.FLAG_THEMED;
+
 import android.content.Context;
 import android.content.Intent;
 import android.os.Process;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.android.launcher3.Flags;
+import com.android.launcher3.Utilities;
+import com.android.launcher3.graphics.ThemeManager;
 import com.android.launcher3.icons.BitmapInfo;
+import com.android.launcher3.icons.BitmapInfo.DrawableCreationFlags;
 import com.android.launcher3.icons.FastBitmapDrawable;
+import com.android.launcher3.icons.cache.CacheLookupFlag;
 import com.android.launcher3.logging.FileLog;
 import com.android.launcher3.pm.PackageInstallInfo;
 import com.android.launcher3.util.ApiWrapper;
@@ -42,6 +49,7 @@ public abstract class ItemInfoWithIcon extends ItemInfo {
     /**
      * The bitmap for the application icon
      */
+    @NonNull
     public BitmapInfo bitmap = BitmapInfo.LOW_RES_INFO;
 
     /**
@@ -174,6 +182,7 @@ public abstract class ItemInfoWithIcon extends ItemInfo {
      * Returns true if the app corresponding to the item is archived.
      */
     public boolean isArchived() {
+        if (!Utilities.ATLEAST_V) return false;
         if (!Flags.enableSupportForArchiving()) {
             return false;
         }
@@ -186,10 +195,10 @@ public abstract class ItemInfoWithIcon extends ItemInfo {
     }
 
     /**
-     * Indicates whether we're using a low res icon
+     * Returns the lookup flag to match this current state of this info
      */
-    public boolean usingLowResIcon() {
-        return bitmap.isLowRes();
+    public CacheLookupFlag getMatchingLookupFlag() {
+        return bitmap.getMatchingLookupFlag();
     }
 
     /**
@@ -315,28 +324,40 @@ public abstract class ItemInfoWithIcon extends ItemInfo {
      */
     public FastBitmapDrawable newIcon(Context context) {
         var shouldTheme = PreferenceManager.getInstance(context).getThemedIcons().get();
-        return newIcon(context, shouldTheme ? BitmapInfo.FLAG_THEMED : BitmapInfo.FLAG_NO_BADGE);
+        // Use 0 (not FLAG_NO_BADGE) when theming is off so work/clone profile badges still draw.
+        return newIcon(context, shouldTheme ? FLAG_THEMED : 0);
     }
 
     /**
      * Returns a FastBitmapDrawable with the icon and context theme applied
      */
-    public FastBitmapDrawable newIcon(Context context, boolean applyTheme) {
-        return newIcon(context, applyTheme ? BitmapInfo.FLAG_THEMED : BitmapInfo.FLAG_NO_BADGE);
+    public FastBitmapDrawable newIcon(Context context, @DrawableCreationFlags int creationFlags) {
+        var shouldTheme = PreferenceManager.getInstance(context).getThemedIcons().get();
+        return newIcon(context, creationFlags, shouldTheme);
     }
 
+    // LC-Note: Let callers use the themed-icon preference for the surface displaying the icon.
     /**
-     * Returns a FastBitmapDrawable with the icon and context theme applied
+     * Creates an icon using the caller's themed-icon preference and requested drawable flags.
+     * The drawable retains the item's disabled state and the configured icon shape.
+     *
+     * @param context the context used to resolve icon resources and shape
+     * @param creationFlags the requested drawable flags, including whether to use a themed icon
+     * @param shouldTheme whether to allow {@code FLAG_THEMED}; false removes only that flag
+     * @return the drawable for this item
      */
-    public FastBitmapDrawable newIcon(Context context, @BitmapInfo.DrawableCreationFlags int creationFlags) {
-        FastBitmapDrawable drawable = (creationFlags & BitmapInfo.FLAG_THEMED) != 0 ? bitmap.newThemedIcon(context) : bitmap.newIcon(context, creationFlags);
-        drawable.setIsDisabled(isDisabled());
-        if (PrivateSpaceUtils.shouldHideBadge(context, this)) {
-            // Strip the badge after the fact rather than passing FLAG_SKIP_USER_BADGE: the themed
-            // branch above discards creation flags entirely, so the flag would silently do nothing
-            // whenever themed icons are on. Clearing it here covers every path.
-            drawable.setBadge(null);
+    public FastBitmapDrawable newIcon(Context context, @DrawableCreationFlags int creationFlags,
+            boolean shouldTheme) {
+        if (!shouldTheme) {
+            creationFlags &= ~FLAG_THEMED;
         }
+        if (PrivateSpaceUtils.shouldHideBadge(context, this)) {
+            // Themed and plain icons share one creation path since v16, so the flag covers both.
+            creationFlags |= BitmapInfo.FLAG_SKIP_USER_BADGE;
+        }
+        FastBitmapDrawable drawable = bitmap.newIcon(
+                context, creationFlags, Utilities.getIconShapeOrNull(context));
+        drawable.setDisabled(isDisabled());
         return drawable;
     }
 

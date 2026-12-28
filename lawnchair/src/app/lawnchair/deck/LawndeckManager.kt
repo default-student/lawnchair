@@ -7,7 +7,6 @@ import app.lawnchair.flowerpot.Flowerpot
 import app.lawnchair.launcher
 import app.lawnchair.launcherNullable
 import app.lawnchair.util.categorizeAppsWithSystemAndGoogle
-import app.lawnchair.util.restartLauncher
 import com.android.launcher3.InvariantDeviceProfile
 import com.android.launcher3.LauncherAppState
 import com.android.launcher3.LauncherSettings
@@ -17,12 +16,15 @@ import com.android.launcher3.model.data.AppInfo
 import com.android.launcher3.model.data.FolderInfo
 import com.android.launcher3.model.data.WorkspaceItemInfo
 import com.android.launcher3.provider.RestoreDbTask
+import com.android.launcher3.util.ApplicationInfoWrapper
 import com.android.launcher3.util.ComponentKey
 import com.android.launcher3.util.PackageManagerHelper
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class LawndeckManager(private val context: Context) {
@@ -88,7 +90,9 @@ class LawndeckManager(private val context: Context) {
 
     private fun postRestoreActions() {
         ModelDbController(context).let { RestoreDbTask.performRestore(context, it) }
-        restartLauncher(context)
+        MainScope().launch(Dispatchers.Main) {
+            LauncherAppState.getInstance(context).model.forceReload()
+        }
     }
 
     private fun addAllAppsToWorkspace(
@@ -195,7 +199,7 @@ class LawndeckManager(private val context: Context) {
         val category = when {
             packageName.startsWith("com.google.") -> "Google Apps"
 
-            intent != null && PackageManagerHelper.isSystemApp(context, intent) -> "System Apps"
+            intent != null && ApplicationInfoWrapper(context, intent).isSystem() -> "System Apps"
 
             else -> {
                 // Use flowerpot to categorize the app
