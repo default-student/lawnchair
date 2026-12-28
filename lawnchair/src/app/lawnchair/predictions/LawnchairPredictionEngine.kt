@@ -51,6 +51,7 @@ class LawnchairPredictionEngine(
                 if (size == count) return@buildList
 
                 val parsedKey = parseStoreKey(key) ?: return@forEach
+                if (isPrivateProfile(parsedKey.user)) return@forEach
                 val componentName = ComponentName(parsedKey.packageName, parsedKey.className)
                 val storeKey = toStoreKey(componentName, parsedKey.user)
                 if (storeKey in excludedKeys) return@forEach
@@ -96,6 +97,7 @@ class LawnchairPredictionEngine(
         val addedComponents = HashSet<String>()
         for (rankedKey in ranked) {
             val parsedKey = parseStoreKey(rankedKey) ?: continue
+            if (isPrivateProfile(parsedKey.user)) continue
             val packageName = parsedKey.packageName
             val userToken = userToken(parsedKey.user)
             val widget =
@@ -223,10 +225,18 @@ class LawnchairPredictionEngine(
         return buildList {
             if (currentUser in userCache.userProfiles) add(currentUser)
             userCache.userProfiles.forEach { user ->
-                if (user !in this) add(user)
+                // Fork: private space apps are never suggested, see isPrivateProfile.
+                if (user !in this && !isPrivateProfile(user)) add(user)
             }
         }
     }
+
+    /**
+     * Fork: whether [user] is the private space. Its apps are kept out of predictions entirely: a
+     * suggestion shows the app's name and icon in the dock and the drawer's top row, outside the
+     * locked container, and recording a launch would store its component name in launcher prefs.
+     */
+    fun isPrivateProfile(user: UserHandle): Boolean = userCache.getUserInfo(user).isPrivate
 
     private fun userToken(user: UserHandle): String = userCache.getSerialNumberForUser(user).toString()
 

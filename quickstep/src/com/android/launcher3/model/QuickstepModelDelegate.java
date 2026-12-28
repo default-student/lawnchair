@@ -158,8 +158,15 @@ public class QuickstepModelDelegate extends ModelDelegate {
     private void loadAndBindPredictedItems(int numColumns,
             @NonNull PredictorState state, @NonNull IntSparseArrayMap<ItemInfo> outLoadedItems) {
         PredictedItemFactory parser = mItemParserFactory.newParser(numColumns, state);
+        // Fork: private space apps are never suggested. A suggestion puts the app's name and icon
+        // into the dock and the drawer's top row, outside the locked container and regardless of
+        // the "Allow on home screen" choice. Dropping them here also clears entries persisted by
+        // builds that still predicted them.
         PredictedContainerInfo fci = new PredictedContainerInfo(state.containerId,
-                state.storage.read(mContext, parser, mUserCache::getUserForSerialNumber));
+                state.storage.read(mContext, parser, serial -> {
+                    UserHandle user = mUserCache.getUserForSerialNumber(serial);
+                    return user != null && mUserCache.getUserInfo(user).isPrivate() ? null : user;
+                }));
         outLoadedItems.put(state.containerId, fci);
     }
 

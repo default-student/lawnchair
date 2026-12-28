@@ -38,6 +38,7 @@ import com.android.launcher3.model.data.AppInfo;
 import com.android.launcher3.model.data.ItemInfo;
 import com.android.launcher3.model.data.PredictedContainerInfo;
 import com.android.launcher3.model.data.WorkspaceItemInfo;
+import com.android.launcher3.pm.UserCache;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -78,7 +79,13 @@ public class PredictionUpdateTask implements ModelUpdateTask {
                         .collect(Collectors.toSet());
 
         List<ItemInfo> items = new ArrayList<>(mTargets.size());
+        UserCache userCache = UserCache.INSTANCE.get(context);
         for (AppTarget target : mTargets) {
+            // Fork: private space apps are never suggested, whichever predictor produced the
+            // target. See QuickstepModelDelegate#loadAndBindPredictedItems.
+            if (userCache.getUserInfo(target.getUser()).isPrivate()) {
+                continue;
+            }
             WorkspaceItemInfo itemInfo;
             ShortcutInfo si = target.getShortcutInfo();
             if (si != null) {

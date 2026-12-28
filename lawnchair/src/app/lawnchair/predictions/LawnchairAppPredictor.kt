@@ -211,6 +211,8 @@ class LawnchairAppPredictor(private val context: Context) : StatsLogCompatManage
         resolvedEvent: PredictionEventResolver.ResolvedEvent,
     ): Boolean {
         val componentName = resolvedEvent.componentName ?: return false
+        // Fork: never record private space launches, see LawnchairPredictionEngine.isPrivateProfile.
+        if (predictionEngine.isPrivateProfile(resolvedEvent.user)) return false
         val key = predictionEngine.toStoreKey(componentName, resolvedEvent.user)
         return when {
             resolvedEvent.location.startsWith("workspace") ||
