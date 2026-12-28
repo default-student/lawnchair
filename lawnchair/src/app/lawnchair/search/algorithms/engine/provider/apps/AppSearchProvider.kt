@@ -5,6 +5,7 @@ import app.lawnchair.preferences2.PreferenceManager2
 import app.lawnchair.preferences2.firstCached
 import app.lawnchair.search.algorithms.engine.SearchResult
 import app.lawnchair.search.algorithms.filterHiddenApps
+import app.lawnchair.util.PrivateSpaceUtils
 import com.android.launcher3.model.AllAppsList
 import com.android.launcher3.model.data.AppInfo
 import com.android.launcher3.search.StringMatcherUtility
@@ -24,10 +25,13 @@ object AppSearchProvider {
 
         val queryNormalized = stripDiacritics(query).lowercase(Locale.getDefault())
 
+        // Fork: the all apps list keeps private space apps loaded across a lock, so they have to
+        // be dropped here as well - see LawnchairAppSearchAlgorithm.getResult.
+        val searchable = allApps.data.filterNot { PrivateSpaceUtils.isHiddenWhileLocked(context, it) }
         val appResults = if (enableFuzzySearch) {
-            fuzzySearch(allApps.data, queryNormalized, maxAppResults, hiddenApps, hiddenAppsInSearch)
+            fuzzySearch(searchable, queryNormalized, maxAppResults, hiddenApps, hiddenAppsInSearch)
         } else {
-            normalSearch(allApps.data, queryNormalized, maxAppResults, hiddenApps, hiddenAppsInSearch)
+            normalSearch(searchable, queryNormalized, maxAppResults, hiddenApps, hiddenAppsInSearch)
         }
 
         return appResults.map { SearchResult.App(data = it) }

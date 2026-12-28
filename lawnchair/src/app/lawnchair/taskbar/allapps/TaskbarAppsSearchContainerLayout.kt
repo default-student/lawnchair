@@ -6,6 +6,7 @@ import android.util.AttributeSet
 import app.lawnchair.preferences2.PreferenceManager2
 import app.lawnchair.preferences2.firstCached
 import app.lawnchair.search.algorithms.SearchUtils
+import app.lawnchair.util.PrivateSpaceUtils
 import com.android.launcher3.LauncherAppState
 import com.android.launcher3.Utilities
 import com.android.launcher3.allapps.BaseAllAppsAdapter
@@ -34,10 +35,15 @@ class TaskbarAppsSearchContainerLayout(context: Context, attrs: AttributeSet?) :
                     val hiddenApps = prefs.hiddenApps.firstCached()
                     val hiddenAppsInSearch = prefs.hiddenAppsInSearch.firstCached()
                     val maxResults = prefs.maxAppSearchResultCount.firstCached()
+                    // Fork: never surface locked private space apps, see
+                    // LawnchairAppSearchAlgorithm.getResult.
+                    val searchable = apps.data.filterNot {
+                        PrivateSpaceUtils.isHiddenWhileLocked(context, it)
+                    }
                     val results = if (prefs.enableFuzzySearch.firstCached()) {
-                        SearchUtils.fuzzySearch(apps.data, query, maxResults, hiddenApps, hiddenAppsInSearch)
+                        SearchUtils.fuzzySearch(searchable, query, maxResults, hiddenApps, hiddenAppsInSearch)
                     } else {
-                        SearchUtils.normalSearch(apps.data, query, maxResults, hiddenApps, hiddenAppsInSearch)
+                        SearchUtils.normalSearch(searchable, query, maxResults, hiddenApps, hiddenAppsInSearch)
                     }
                     val items = ArrayList(results.map { AdapterItem.asApp(it) })
                     if (items.isEmpty()) {
