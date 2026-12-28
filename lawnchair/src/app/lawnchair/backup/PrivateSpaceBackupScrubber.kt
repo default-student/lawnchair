@@ -66,8 +66,9 @@ object PrivateSpaceBackupScrubber {
         val user = userCache.userProfiles.firstOrNull { userCache.getUserInfo(it).isPrivate }
             ?: PrivateProfileTracker.getKnownPrivateProfileUser(context)
             ?: error("Private space is locked but its user id is unknown")
-        // ComponentKey.toString(): the flattened component, '#', then UserHandle.hashCode().
-        return Regex("[\\w.$]+/[\\w.$]+#" + user.hashCode() + "(?!\\d)")
+        // ComponentKey.toString(): the flattened component, '#', then UserHandle.hashCode(). The
+        // slash may be escaped, as it is inside the JSON maps kept in SharedPreferences.
+        return Regex("[\\w.$]+\\\\?/[\\w.$]+#" + user.hashCode() + "(?!\\d)")
     }
 
     private fun Regex.names(text: String?) = text != null && containsMatchIn(text)
