@@ -3,6 +3,7 @@ package app.lawnchair.backup
 import android.content.Context
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
+import android.graphics.Bitmap
 import android.util.Log
 import android.util.Xml
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
@@ -57,6 +58,20 @@ object PrivateSpaceBackupScrubber {
             else -> return file.inputStream()
         }
         return ByteArrayInputStream(scrubbed)
+    }
+
+    /**
+     * The picture of the home screen to store in a backup.
+     *
+     * With "Allow on home screen" the icons of a locked private space stay on the home screen,
+     * greyed out, and the picture shows their names and icons. An empty picture of the same size is
+     * stored instead; the layout it would have shown is not in such a backup either.
+     */
+    fun preview(context: Context, screenshot: Bitmap): Bitmap {
+        val showsPrivateIcons = PrivateSpaceUtils.isPrivateSpaceLocked(context) &&
+            PrivateSpaceUtils.isPinningAllowed(context)
+        if (!showsPrivateIcons) return screenshot
+        return Bitmap.createBitmap(screenshot.width, screenshot.height, Bitmap.Config.ARGB_8888)
     }
 
     /** Matches text that names an app of the locked private space, or null if nothing is locked. */

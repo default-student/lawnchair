@@ -661,7 +661,9 @@ class LawnchairBackup(
                         }
                         if (contents.hasFlag(INCLUDE_LAYOUT_AND_SETTINGS)) {
                             out.putNextEntry(ZipEntry(SCREENSHOT_FILE_NAME))
-                            screenshotBitmap.compress(Bitmap.CompressFormat.PNG, 85, out)
+                            // Fork: the picture may show greyed-out private space icons.
+                            PrivateSpaceBackupScrubber.preview(context, screenshotBitmap)
+                                .compress(Bitmap.CompressFormat.PNG, 85, out)
                         }
 
                         val launcherDb = launcherDbFile(context, forRestore = false)
