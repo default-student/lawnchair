@@ -56,11 +56,23 @@ object PrivateSpacePlacement {
 
         val relocated = mutableListOf<CharSequence>()
 
-        for (info in deferred) {
+        // Every item whose stored cell is still free takes it before anything is relocated.
+        // Relocating in the same pass hands a displaced item the first cell that looks vacant,
+        // which may be the stored cell of a deferred item further down the list - that one then
+        // has to move as well, and a single conflict shuffles icons that had no conflict at all.
+        val displaced = deferred.filter { info ->
+            try {
+                !c.claimPlacement(info)
+            } catch (t: Throwable) {
+                FileLog.e(TAG, "could not place id=${info.id}, $t")
+                false
+            }
+        }
+
+        for (info in displaced) {
             // The whole body is guarded: this runs per item during the workspace load, and letting
             // anything escape would abort the load rather than lose a single icon.
             try {
-                if (c.claimPlacement(info)) continue
                 val coords = c.findVacantWorkspaceCell(info.spanX, info.spanY)
                 FileLog.d(
                     TAG,
