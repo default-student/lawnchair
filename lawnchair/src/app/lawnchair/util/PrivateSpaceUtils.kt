@@ -178,6 +178,28 @@ object PrivateSpaceUtils {
         }
     }
 
+    /**
+     * The profiles whose apps may be listed right now: all of them, minus a locked private space.
+     *
+     * For lists built straight from LauncherApps, such as the app pickers in settings, which
+     * never pass through the model and its [isHiddenWhileLocked] checks.
+     */
+    @JvmStatic
+    fun listableProfiles(context: Context): List<UserHandle> {
+        val profiles = UserCache.getInstance(context).userProfiles
+        return profiles.filterNot { isLockedPrivateProfile(context, it) }
+    }
+
+    /** Whether [user] is the private profile and that profile is currently locked. */
+    @JvmStatic
+    fun isLockedPrivateProfile(context: Context, user: UserHandle): Boolean = try {
+        UserCache.getInstance(context).getUserInfo(user).isPrivate &&
+            context.getSystemService(UserManager::class.java)?.isQuietModeEnabled(user) != false
+    } catch (t: Throwable) {
+        onCheckFailed(context, "profile lock state", t)
+        true
+    }
+
     /** Whether [info] belongs to the private profile. */
     @JvmStatic
     fun isPrivateSpaceItem(context: Context, info: ItemInfo?): Boolean {

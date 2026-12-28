@@ -10,6 +10,7 @@ import app.lawnchair.icons.picker.IconEntry
 import app.lawnchair.icons.picker.IconPickerCategory
 import app.lawnchair.icons.picker.IconPickerItem
 import app.lawnchair.icons.picker.IconType
+import app.lawnchair.util.PrivateSpaceUtils
 import app.lawnchair.util.requireSystemService
 import com.android.launcher3.R
 import com.android.launcher3.pm.UserCache
@@ -62,6 +63,8 @@ class SystemIconPack(context: Context, pkg: String) : IconPack(context, pkg) {
 
     override fun getAllIcons(): Flow<List<IconPickerCategory>> = flow {
         val items = appMap
+            // Fork: a locked private space stays out of the icon picker.
+            .filterKeys { !PrivateSpaceUtils.isLockedPrivateProfile(context, it.user) }
             .map { (key, info) ->
                 IconPickerItem(
                     packPackageName = packPackageName,

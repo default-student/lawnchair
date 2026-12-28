@@ -33,7 +33,6 @@ import com.android.launcher3.LauncherAppState
 import com.android.launcher3.Utilities
 import com.android.launcher3.icons.cache.CacheLookupFlag.Companion.DEFAULT_LOOKUP_FLAG
 import com.android.launcher3.model.data.AppInfo
-import com.android.launcher3.pm.UserCache
 import com.android.launcher3.util.ComponentKey
 import com.android.launcher3.util.Executors.MODEL_EXECUTOR
 import java.util.Comparator.comparing
@@ -51,7 +50,8 @@ fun appsState(
             val launcherApps = context.getSystemService(LauncherApps::class.java)
 
             if (launcherApps != null) {
-                appsState.value = UserCache.INSTANCE.get(context).userProfiles.asSequence()
+                // Fork: a locked private space stays out of the app pickers in settings.
+                appsState.value = PrivateSpaceUtils.listableProfiles(context).asSequence()
                     .flatMap {
                         try {
                             launcherApps.getActivityList(null, it)
